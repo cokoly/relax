@@ -1,5 +1,5 @@
 /* Service worker: кэш основного приложения, офлайн-работа */
-const CACHE = "calm-v4";
+const CACHE = "calm-v7";
 const ASSETS = [
   "./",
   "./index.html",

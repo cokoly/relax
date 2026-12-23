@@ -285,8 +285,13 @@ function renderSounds() {
       <div class="sound-meta"><b>${def.name}</b><span>${def.desc}</span></div>
       <span>${SoundManager.currentId === def.id ? "⏸" : "▶"}</span>`;
     card.onclick = () => {
-      if (SoundManager.currentId === def.id) SoundManager.stopAll();
-      else SoundManager.play(def.id);
+      if (SoundManager.currentId === def.id) {
+        SoundManager.stopAll();
+        clearSoundTimers();
+      } else {
+        SoundManager.play(def.id);
+        startSoundTimers();
+      }
       renderSounds();
     };
     list.appendChild(card);
@@ -301,8 +306,60 @@ soundVolEl.oninput = () => {
 };
 document.getElementById("soundStopAll").onclick = () => {
   SoundManager.stopAll();
+  clearSoundTimers();
   renderSounds();
 };
+
+/* ---------- Таймер звука ---------- */
+const soundTimerSeg = document.getElementById("soundTimerSeg");
+const soundTimerNote = document.getElementById("soundTimerNote");
+let soundStopTimer = null, soundNoteTimer = null;
+
+function clearSoundTimers() {
+  clearTimeout(soundStopTimer);
+  clearInterval(soundNoteTimer);
+  soundStopTimer = soundNoteTimer = null;
+  Store.set("soundTimerEnd", 0);
+}
+
+function updateTimerNote() {
+  const endAt = +Store.get("soundTimerEnd", 0);
+  const min = +Store.get("soundTimer", 0);
+  if (!min || !endAt || !SoundManager.currentId) { soundTimerNote.textContent = ""; return; }
+  const left = Math.max(0, Math.ceil((endAt - Date.now()) / 60000));
+  soundTimerNote.textContent = left > 1 ? `⏳ остановится через ${left} мин` : "⏳ вот-вот остановится…";
+}
+
+function startSoundTimers() {
+  clearSoundTimers();
+  const min = +Store.get("soundTimer", 0);
+  if (!min) { updateTimerNote(); return; }
+  const endAt = Date.now() + min * 60000;
+  Store.set("soundTimerEnd", endAt);
+  soundStopTimer = setTimeout(() => {
+    SoundManager.stopAll();
+    renderSounds();
+    updateTimerNote();
+  }, min * 60000);
+  soundNoteTimer = setInterval(updateTimerNote, 30000);
+  updateTimerNote();
+}
+
+function renderTimerSeg() {
+  const cur = +Store.get("soundTimer", 0);
+  soundTimerSeg.querySelectorAll(".seg").forEach(b =>
+    b.classList.toggle("active", +b.dataset.min === cur));
+}
+renderTimerSeg();
+
+soundTimerSeg.querySelectorAll(".seg").forEach(b => {
+  b.onclick = () => {
+    Store.set("soundTimer", +b.dataset.min);
+    renderTimerSeg();
+    if (SoundManager.currentId) startSoundTimers();
+    else updateTimerNote();
+  };
+});
 
 /* ---------- Анти-стресс игры ---------- */
 
@@ -317,16 +374,24 @@ function renderThoughts() {
     thoughtList.innerHTML = '<p class="hint" style="text-align:center">Записанных мыслей пока нет.<br>Первая запись — самый простой шаг.</p>';
     return;
   }
-  [...list].reverse().slice(0, 30).forEach(t => {
+  [...list].reverse().slice(0, 30).forEach((t, i) => {
+    const origIdx = list.length - 1 - i;
     const el = document.createElement("div");
     el.className = "thought-item";
     const d = new Date(t.date).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
     el.innerHTML = `
+      <button class="th-del" title="Удалить" aria-label="Удалить запись">🗑</button>
       <div class="th-title">💭 ${escapeHtml(t.title)}</div>
       <div class="th-q">Доказательства:</div><div class="th-answer">${escapeHtml(t.evidence) || "—"}</div>
       <div class="th-q">Что самое плохое?</div><div class="th-answer">${escapeHtml(t.worst) || "—"}</div>
       <div class="th-reframe">🌱 ${escapeHtml(t.reframe)}</div>
       <div class="th-date">${d}</div>`;
+    el.querySelector(".th-del").onclick = () => {
+      if (!confirm("Удалить эту запись?")) return;
+      list.splice(origIdx, 1);
+      Store.set("thoughts", list);
+      renderThoughts();
+    };
     thoughtList.appendChild(el);
   });
 }
