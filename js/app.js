@@ -600,33 +600,60 @@ function m3Close() {
 }
 
 /* ================= Игра: Переливания (сортировка жидкостей) ================= */
-const WS_CAP = 4;
-const WS_COLORS = ["#f2aebd", "#a8d8bf", "#a9cbe8", "#c3b3e6", "#f6c6a8", "#bfe0d8"];
+/* Палитра расширяется по мере роста уровня; для каждого уровня
+   выбирается случайная комбинация цветов — игра выглядит по-разному */
+const WS_COLORS = [
+  "#f2aebd", "#a8d8bf", "#a9cbe8", "#c3b3e6", "#f6c6a8", "#bfe0d8",
+  "#f5e3b8", "#e9c9d9", "#cfe8cd", "#bcdce8", "#f2d9c4", "#d9c9ec"
+];
 let wsTubes = [], wsSel = -1, wsMoves = 0, wsUndoStack = [], wsBusy = false, wsLevel = 1;
+let wsCap = 4, wsPal = [];
 
-function wsLevelColors(level) { return level >= 3 ? 6 : level === 2 ? 5 : 4; }
-
-function wsIsSolved(tubes) {
-  return tubes.every(t => t.length === 0 || (t.length === WS_CAP && t.every(c => c === t[0])));
+/* Конфигурация уровня. Каждым уровнем становится чуть сложнее:
+   больше цветов, выше колбы, глубже перемешивание, позже — меньше пустых. */
+function wsLevelConfig(level) {
+  const colors = Math.min(3 + Math.floor((level - 1) / 2), 10);
+  const cap = level >= 9 ? 6 : level >= 5 ? 5 : 4;
+  const empties = level >= 11 ? 1 : 2;
+  const shuffle = 40 + level * 18;
+  return { colors, cap, empties, shuffle };
 }
 
-function wsGenerate(numColors) {
+function wsColorWord(n) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1) return "цвет";
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return "цвета";
+  return "цветов";
+}
+
+function wsMakePalette(num) {
+  const start = Math.floor(Math.random() * WS_COLORS.length);
+  const pal = [];
+  for (let i = 0; i < num; i++) pal.push(WS_COLORS[(start + i) % WS_COLORS.length]);
+  return pal;
+}
+
+function wsIsSolved(tubes) {
+  return tubes.every(t => t.length === 0 || (t.length === wsCap && t.every(c => c === t[0])));
+}
+
+function wsGenerate(cfg) {
   const tubes = [];
-  for (let c = 0; c < numColors; c++) tubes.push(Array(WS_CAP).fill(c));
-  tubes.push([], []);
+  for (let c = 0; c < cfg.colors; c++) tubes.push(Array(cfg.cap).fill(c));
+  for (let e = 0; e < cfg.empties; e++) tubes.push([]);
   // перемешивание только обратимыми ходами — решение гарантировано
-  for (let i = 0; i < numColors * 26; i++) {
+  for (let i = 0; i < cfg.shuffle; i++) {
     const from = Math.floor(Math.random() * tubes.length);
     if (!tubes[from].length) continue;
     const dests = [];
     tubes.forEach((t, to) => {
-      if (to !== from && t.length < WS_CAP &&
+      if (to !== from && t.length < cfg.cap &&
           (!t.length || t[t.length - 1] === tubes[from][tubes[from].length - 1])) dests.push(to);
     });
     if (!dests.length) continue;
     tubes[dests[Math.floor(Math.random() * dests.length)]].push(tubes[from].pop());
   }
-  if (wsIsSolved(tubes)) return wsGenerate(numColors);
+  if (wsIsSolved(tubes)) return wsGenerate(cfg);
   return tubes;
 }
 
@@ -649,9 +676,9 @@ function wsRender() {
     tube.forEach((color, k) => {
       const seg = document.createElement("div");
       seg.className = "ws-seg" + (k === tube.length - 1 ? " top" : "");
-      seg.style.background = WS_COLORS[color];
-      seg.style.bottom = (k * 25) + "%";
-      seg.style.height = "25%";
+      seg.style.background = wsPal[color];
+      seg.style.bottom = (k * 100 / wsCap) + "%";
+      seg.style.height = (100 / wsCap) + "%";
       liquid.appendChild(seg);
     });
     el.appendChild(liquid);
@@ -675,9 +702,9 @@ function wsTap(i) {
   const src = wsTubes[from];
   const topColor = src[src.length - 1];
   let run = 1;
-  while (run < src.length && src[src.length - 1 - run] === topColor && run < WS_CAP) run++;
+  while (run < src.length && src[src.length - 1 - run] === topColor && run < wsCap) run++;
   const dst = wsTubes[to];
-  const space = WS_CAP - dst.length;
+  const space = wsCap - dst.length;
   const canPour = dst.length === 0 || dst[dst.length - 1] === topColor;
   const amount = Math.min(run, space);
 
@@ -702,14 +729,14 @@ function wsUpdateTube(i, animateFill) {
   wsTubes[i].forEach((color, k, arr) => {
     const seg = document.createElement("div");
     seg.className = "ws-seg" + (k === arr.length - 1 ? " top" : "");
-    seg.style.background = WS_COLORS[color];
-    seg.style.bottom = (k * 25) + "%";
-    seg.style.height = "25%";
+    seg.style.background = wsPal[color];
+    seg.style.bottom = (k * 100 / wsCap) + "%";
+    seg.style.height = (100 / wsCap) + "%";
     if (animateFill && k === arr.length - 1) {
       seg.style.height = "0%";
       liquid.appendChild(seg);
       void seg.offsetHeight;
-      seg.style.height = "25%";
+      seg.style.height = (100 / wsCap) + "%";
       return;
     }
     liquid.appendChild(seg);
@@ -727,7 +754,7 @@ function wsPour(from, to, amount, color) {
   const srcEl = tubesEls[from], dstEl = tubesEls[to];
   const drop = document.createElement("div");
   drop.className = "ws-drop";
-  drop.style.background = WS_COLORS[color];
+  drop.style.background = wsPal[color];
   const sr = srcEl.getBoundingClientRect(), dr = dstEl.getBoundingClientRect();
   drop.style.left = (sr.left + sr.width / 2 - 9) + "px";
   drop.style.top = (sr.top - 12) + "px";
@@ -760,12 +787,14 @@ function wsUndoMove() {
 
 function wsWin() {
   logEvent("game", { score: wsMoves, game: "water" });
+  Store.set("wsLevel", wsLevel);
   if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+  const next = wsLevelConfig(wsLevel + 1);
   const over = document.createElement("div");
   over.className = "game-over";
   over.innerHTML = `<h2>Готово! 🌊</h2>
-    <p>Ходов: ${wsMoves}</p>
-    <p>Каждая жидкость нашла своё место.</p>
+    <p>Уровень ${wsLevel} пройден · ходов: ${wsMoves}</p>
+    <p>Дальше: ${next.colors} ${wsColorWord(next.colors)}, колбы по ${next.cap} сегментов.</p>
     <button class="btn btn-primary" id="wsAgain">Ещё раз</button>
     <button class="btn btn-ghost" id="wsNext">Следующий уровень</button>`;
   gameArea.appendChild(over);
@@ -776,21 +805,25 @@ function wsWin() {
 function wsStart(level) {
   resetGames();
   wsLevel = level;
+  const cfg = wsLevelConfig(level);
+  wsCap = cfg.cap;
+  wsPal = wsMakePalette(cfg.colors);
   gameArea.classList.remove("hidden");
-  wsTubes = wsGenerate(wsLevelColors(level));
+  wsTubes = wsGenerate(cfg);
   wsSel = -1; wsMoves = 0; wsUndoStack = []; wsBusy = false;
 
   gameArea.innerHTML = `
     <div class="game-hud">
       <button class="game-close">✕</button>
       <div class="score">0</div>
-      <div class="timer">переливания</div>
+      <div class="timer">уровень ${level}</div>
     </div>
     <div class="ws-wrap">
       <div class="ws-board" id="wsBoard"></div>
       <div class="ws-tools">
         <button class="ws-tool" id="wsUndo">↩ отменить</button>
         <button class="ws-tool" id="wsRestart">↺ заново</button>
+        <button class="ws-tool" id="wsFirst">с 1 уровня</button>
       </div>
     </div>`;
   gameArea.querySelector(".game-close").onclick = () => {
@@ -799,11 +832,12 @@ function wsStart(level) {
   };
   document.getElementById("wsUndo").onclick = wsUndoMove;
   document.getElementById("wsRestart").onclick = () => wsStart(wsLevel);
+  document.getElementById("wsFirst").onclick = () => wsStart(1);
   wsRender();
 }
 
 document.getElementById("openMatch3").onclick = m3Start;
-document.getElementById("openWater").onclick = () => wsStart(1);
+document.getElementById("openWater").onclick = () => wsStart(Math.max(1, +Store.get("wsLevel", 1) || 1));
 
 /* Игра: Найди отличие */
 let diffScore = 0, diffLeft = 60, diffTimer = null;
